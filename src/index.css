@@ -185,3 +185,153 @@ a:hover {
 ::-webkit-scrollbar-thumb:hover {
   background: #cbd5e1;
 }
+
+/* Responsive / Mobile styles */
+.app-container {
+  display: flex;
+  width: 100%;
+  height: 100vh;
+}
+
+.sidebar {
+  width: var(--sidebar-width);
+  padding: 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  border-right: 1px solid var(--glass-border);
+  border-radius: 0;
+  z-index: 10;
+}
+
+.main-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+.player-bar {
+  height: 90px;
+  padding: 0 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 0;
+  border-top: 1px solid var(--glass-border);
+  z-index: 20;
+}
+
+.mobile-nav {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .app-container {
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .sidebar {
+    display: none !important;
+  }
+
+  .main-content {
+    height: calc(100vh - 130px); /* Leave room for bottom nav and player bar */
+  }
+
+  .main-content header {
+    padding: 1rem !important;
+  }
+
+  .main-content header h1 {
+    font-size: 1.75rem !important;
+  }
+
+  .main-content section {
+    padding: 0 1rem 1rem 1rem !important;
+  }
+
+  /* Grid layouts to 1 col */
+  .main-content section > div[style*="gridTemplateColumns"],
+  .main-content section div[style*="gridTemplateColumns"] {
+    grid-template-columns: 1fr !important;
+    gap: 1rem !important;
+  }
+
+  /* Player bar responsive adjustments */
+  .player-bar {
+    height: 70px;
+    padding: 0 1rem;
+    position: relative;
+    bottom: 0;
+    width: 100%;
+  }
+
+  .player-bar .now-playing {
+    width: 50% !important;
+  }
+
+  .player-bar .now-playing img {
+    width: 40px !important;
+    height: 40px !important;
+  }
+
+  .player-bar .now-playing div div {
+    font-size: 0.85rem !important;
+  }
+
+  .player-bar .player-controls {
+    width: 50% !important;
+  }
+
+  .player-bar .player-controls .progress-bar {
+    display: none !important;
+  }
+
+  .player-bar .player-actions {
+    display: none !important;
+  }
+
+  /* Mobile Bottom Navigation */
+  .mobile-nav {
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    height: 60px;
+    width: 100%;
+    border-radius: 0;
+    border-top: 1px solid var(--glass-border);
+    background: rgba(15, 23, 42, 0.95);
+    z-index: 30;
+  }
+
+  .mobile-nav-link {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    gap: 4px;
+    flex: 1;
+    text-decoration: none;
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
+
+  .mobile-nav-link.active {
+    color: var(--primary-color);
+  }
+
+  /* YT Floating Video player responsive resize */
+  div[style*="position: 'fixed'"][style*="bottom: '105px'"] {
+    bottom: 135px !important;
+    right: 10px !important;
+    width: 200px !important;
+    height: 112px !important;
+  }
+}
+

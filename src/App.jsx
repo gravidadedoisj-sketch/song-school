@@ -46,9 +46,24 @@ const formatDuration = (ms) => {
   return minutes + ":" + (seconds < 10 ? '0' : '') + seconds;
 };
 
+const getYouTubeId = (url) => {
+  if (!url) return null;
+  const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
+  const match = url.match(regExp);
+  return (match && match[2].length === 11) ? match[2] : null;
+};
+
+
 function App() {
-  const [songs, setSongs] = useState(MOCK_SONGS);
-  const [currentSong, setCurrentSong] = useState(MOCK_SONGS[0]);
+  const [songs, setSongs] = useState(() => {
+    const savedSongs = localStorage.getItem('school_radio_songs');
+    return savedSongs ? JSON.parse(savedSongs) : MOCK_SONGS;
+  });
+  const [currentSong, setCurrentSong] = useState(() => {
+    const savedSongs = localStorage.getItem('school_radio_songs');
+    const list = savedSongs ? JSON.parse(savedSongs) : MOCK_SONGS;
+    return list[0] || null;
+  });
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentView, setCurrentView] = useState('home'); 
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -94,6 +109,11 @@ function App() {
       setIsLoggedIn(true);
     }
   }, []);
+
+  // Save songs to local storage when changed
+  useEffect(() => {
+    localStorage.setItem('school_radio_songs', JSON.stringify(songs));
+  }, [songs]);
 
   // Load User Library (liked songs and playlists) on login/user change
   useEffect(() => {
@@ -268,51 +288,82 @@ function App() {
     fetchSpotifyToken();
   }, []);
 
-  // 3. Search Spotify when query changes
+  // Clear search results when query is empty
   useEffect(() => {
-    if (!searchQuery.trim() || !spotifyToken) {
+    if (!searchQuery.trim()) {
       setSpotifyResults([]);
-      setIsSearching(false);
+      setSpotifyError('');
+    }
+  }, [searchQuery]);
+
+  // Search YouTube directly using the API key
+  const handleSearchYouTube = async () => {
+    if (!searchQuery.trim()) return;
+
+    const ytId = getYouTubeId(searchQuery);
+    if (ytId) {
+      setIsSearching(true);
+      try {
+        const response = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(searchQuery)}`);
+        const data = await response.json();
+        const newTrack = {
+          id: 'yt_' + ytId,
+          title: data.title || 'Vídeo do YouTube',
+          artist: data.author_name || 'YouTube',
+          cover: `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`,
+          duration: 'Vídeo',
+          youtube_url: searchQuery,
+          votes: 0,
+          votedBy: []
+        };
+        setSpotifyResults([newTrack]);
+        setSpotifyError('');
+      } catch (error) {
+        setSpotifyResults([{
+          id: 'yt_' + ytId,
+          title: 'Vídeo do YouTube',
+          artist: 'YouTube',
+          cover: `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`,
+          duration: 'Vídeo',
+          youtube_url: searchQuery,
+          votes: 0,
+          votedBy: []
+        }]);
+        setSpotifyError('');
+      } finally {
+        setIsSearching(false);
+      }
       return;
     }
 
     setIsSearching(true);
-    
-    const delayDebounceFn = setTimeout(async () => {
-      try {
-        const response = await fetch(`https://api.spotify.com/v1/search?q=${encodeURIComponent(searchQuery)}&type=track&limit=12`, {
-          headers: {
-            'Authorization': `Bearer ${spotifyToken}`
-          }
-        });
-        
-        const data = await response.json();
-        
-        if (data.error) {
-          setSpotifyError('Erro na busca: ' + (data.error.message || ''));
-        } else if (data.tracks && data.tracks.items) {
-          const formattedTracks = data.tracks.items.map(track => ({
-            id: track.id,
-            title: track.name,
-            artist: track.artists.map(a => a.name).join(', '),
-            cover: track.album.images[0]?.url || 'https://images.unsplash.com/photo-1614680376593-902f74cf0d41?auto=format&fit=crop&w=300&q=80',
-            duration: formatDuration(track.duration_ms),
-            preview_url: track.preview_url, // URL of 30s audio preview
-            votes: 0,
-            votedBy: []
-          }));
-          setSpotifyResults(formattedTracks);
-          setSpotifyError('');
-        }
-      } catch (error) {
-        setSpotifyError('Erro ao buscar músicas: ' + error.message);
-      } finally {
-        setIsSearching(false);
+    const apiKey = import.meta.env.VITE_YOUTUBE_API_KEY || 'AIzaSyAQgN_pmP4B9-zkJxu6E0AJfdBZY9UJB_c';
+    try {
+      const response = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&q=${encodeURIComponent(searchQuery)}&type=video&key=${apiKey}&maxResults=12`);
+      const data = await response.json();
+      
+      if (data.error) {
+        setSpotifyError('Erro na busca do YouTube: ' + (data.error.message || ''));
+      } else if (data.items) {
+        const formattedTracks = data.items.map(item => ({
+          id: 'yt_' + item.id.videoId,
+          title: item.snippet.title,
+          artist: item.snippet.channelTitle,
+          cover: item.snippet.thumbnails.high?.url || item.snippet.thumbnails.default?.url,
+          duration: 'Vídeo',
+          youtube_url: `https://www.youtube.com/watch?v=${item.id.videoId}`,
+          votes: 0,
+          votedBy: []
+        }));
+        setSpotifyResults(formattedTracks);
+        setSpotifyError('');
       }
-    }, 600);
-
-    return () => clearTimeout(delayDebounceFn);
-  }, [searchQuery, spotifyToken]);
+    } catch (error) {
+      setSpotifyError('Erro ao buscar no YouTube: ' + error.message);
+    } finally {
+      setIsSearching(false);
+    }
+  };
 
   // Audio Playback effect
   useEffect(() => {
@@ -330,21 +381,58 @@ function App() {
 
   // Toggle play/pause
   const togglePlay = () => {
-    if (!currentSong.preview_url) {
-      alert("Prévia de áudio não disponível para esta música no Spotify.");
+    if (!currentSong.preview_url && !currentSong.youtube_url) {
+      alert("Prévia não disponível para esta música.");
       return;
     }
     setIsPlaying(!isPlaying);
   };
 
   // Play specific song
-  const playSong = (song) => {
+  const playSong = async (song) => {
     setCurrentSong(song);
-    if (song.preview_url) {
+    
+    // Se a música já tiver uma URL do YouTube ou preview do Spotify, apenas toca
+    if (song.preview_url || song.youtube_url) {
       setIsPlaying(true);
-    } else {
+      return;
+    }
+
+    // Caso contrário, busca o vídeo no YouTube automaticamente usando título e artista
+    setIsSearching(true);
+    const apiKey = import.meta.env.VITE_YOUTUBE_API_KEY || 'AIzaSyAQgN_pmP4B9-zkJxu6E0AJfdBZY9UJB_c';
+    try {
+      const query = `${song.title} ${song.artist}`;
+      const response = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&q=${encodeURIComponent(query)}&type=video&key=${apiKey}&maxResults=1`);
+      const data = await response.json();
+      
+      if (data.items && data.items.length > 0) {
+        const videoId = data.items[0].id.videoId;
+        const ytUrl = `https://www.youtube.com/watch?v=${videoId}`;
+        
+        const updatedSong = { ...song, youtube_url: ytUrl };
+        
+        // Atualiza a música no estado atual e nos locais onde ela está salva
+        setCurrentSong(updatedSong);
+        
+        setSongs(prevSongs => prevSongs.map(s => s.id === song.id ? updatedSong : s));
+        saveLikedSongs(likedSongs.map(s => s.id === song.id ? updatedSong : s));
+        savePlaylists(playlists.map(pl => ({
+          ...pl,
+          songs: pl.songs.map(s => s.id === song.id ? updatedSong : s)
+        })));
+        
+        setIsPlaying(true);
+      } else {
+        alert("Não encontramos esta música no YouTube.");
+        setIsPlaying(false);
+      }
+    } catch (error) {
+      console.error(error);
+      alert("Erro ao buscar música no YouTube.");
       setIsPlaying(false);
-      alert("Prévia de áudio não disponível para esta música no Spotify.");
+    } finally {
+      setIsSearching(false);
     }
   };
 
@@ -550,6 +638,9 @@ function App() {
           <a onClick={() => { setSelectedPlaylist(null); setCurrentView('library'); }} className={`nav-link ${currentView === 'library' && selectedPlaylist === null ? 'active' : ''}`}>
             <Library size={20} /> Sua Biblioteca
           </a>
+          <a onClick={() => setCurrentView('admin')} className={`nav-link ${currentView === 'admin' ? 'active' : ''}`}>
+            <Settings size={20} /> Administração
+          </a>
         </nav>
 
         <div className="playlists" style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '0.5rem', overflowY: 'auto', maxHeight: '200px' }}>
@@ -610,6 +701,7 @@ function App() {
             {currentView === 'home' && 'Músicas do Intervalo'}
             {currentView === 'search' && 'Buscar Músicas'}
             {currentView === 'library' && 'Sua Biblioteca'}
+            {currentView === 'admin' && 'Painel de Administração'}
           </h1>
           
           {/* Profile Section */}
@@ -736,20 +828,35 @@ function App() {
 
           {currentView === 'search' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }} className="animate-fade-in">
-              <div style={{ position: 'relative', maxWidth: '600px' }}>
-                {isSearching ? (
-                  <Loader2 size={24} className="animate-spin" color="var(--primary-color)" style={{ position: 'absolute', top: '50%', left: '1.2rem', transform: 'translateY(-50%)' }} />
-                ) : (
-                  <Search size={24} color="var(--text-secondary)" style={{ position: 'absolute', top: '50%', left: '1.2rem', transform: 'translateY(-50%)' }} />
-                )}
-                
-                <input 
-                  type="text" 
-                  className="search-input" 
-                  placeholder="Pesquise no Spotify para ouvir ou adicionar à fila..." 
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
+              <div style={{ display: 'flex', gap: '0.75rem', maxWidth: '600px', width: '100%' }}>
+                <div style={{ position: 'relative', flex: 1 }}>
+                  {isSearching ? (
+                    <Loader2 size={24} className="animate-spin" color="var(--primary-color)" style={{ position: 'absolute', top: '50%', left: '1.2rem', transform: 'translateY(-50%)' }} />
+                  ) : (
+                    <Search size={24} color="var(--text-secondary)" style={{ position: 'absolute', top: '50%', left: '1.2rem', transform: 'translateY(-50%)' }} />
+                  )}
+                  
+                  <input 
+                    type="text" 
+                    className="search-input" 
+                    placeholder="Digite o nome da música, artista ou link do YouTube..." 
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        handleSearchYouTube();
+                      }
+                    }}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+                <button 
+                  onClick={handleSearchYouTube} 
+                  className="btn" 
+                  style={{ padding: '0 1.5rem', whiteSpace: 'nowrap', borderRadius: '8px' }}
+                >
+                  Procurar
+                </button>
               </div>
               
               {spotifyError && (
@@ -782,7 +889,7 @@ function App() {
               {/* Grid de Músicas */}
               <div>
                 <h3 style={{ marginBottom: '1.5rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  {searchQuery.trim() !== '' ? `Resultados do Spotify para "${searchQuery}"` : 'Recomendados para você'}
+                  {searchQuery.trim() !== '' ? `Resultados do YouTube para "${searchQuery}"` : 'Recomendados para você'}
                 </h3>
                 
                 {displaySongs.length > 0 ? (
@@ -1095,6 +1202,180 @@ function App() {
             </div>
           )}
 
+          {currentView === 'admin' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }} className="animate-fade-in">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h2>Controle Geral da Fila</h2>
+                <div style={{ display: 'flex', gap: '1rem' }}>
+                  <button 
+                    onClick={() => {
+                      if (window.confirm("Deseja zerar os votos de todas as músicas?")) {
+                        setSongs(songs.map(s => ({ ...s, votes: 0, votedBy: [] })));
+                      }
+                    }} 
+                    className="btn btn-secondary"
+                    style={{ borderColor: 'var(--primary-color)', color: 'var(--primary-color)' }}
+                  >
+                    Zerar Todos os Votos
+                  </button>
+                  <button 
+                    onClick={() => {
+                      if (window.confirm("Deseja limpar toda a fila de reprodução?")) {
+                        setSongs([]);
+                      }
+                    }} 
+                    className="btn btn-secondary"
+                    style={{ borderColor: '#ef4444', color: '#ef4444' }}
+                  >
+                    Limpar Fila Completa
+                  </button>
+                </div>
+              </div>
+
+              {/* Grid layout */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '2rem', alignItems: 'start' }}>
+                
+                {/* Form to add song as Admin */}
+                <div className="glass-panel" style={{ padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                  <h3>Adicionar Música Direta</h3>
+                  <form onSubmit={async (e) => {
+                    e.preventDefault();
+                    const title = e.target.title.value;
+                    const artist = e.target.artist.value;
+                    const url = e.target.url.value;
+                    if (!title || !artist) return;
+
+                    const ytId = getYouTubeId(url);
+                    const cover = ytId 
+                      ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`
+                      : 'https://images.unsplash.com/photo-1614680376593-902f74cf0d41?auto=format&fit=crop&w=300&q=80';
+
+                    const newSong = {
+                      id: 'admin_' + Date.now(),
+                      title,
+                      artist,
+                      duration: 'Vídeo',
+                      cover,
+                      youtube_url: url || null,
+                      votes: 0,
+                      votedBy: []
+                    };
+
+                    setSongs([...songs, newSong]);
+                    e.target.reset();
+                    alert('Música adicionada com sucesso!');
+                  }} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                    
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                      <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Título da Música</label>
+                      <input name="title" type="text" required placeholder="Ex: Shake It Off" style={{ padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid var(--glass-border)', background: 'rgba(0,0,0,0.3)', color: 'var(--text-primary)', outline: 'none' }} />
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                      <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Artista / Banda</label>
+                      <input name="artist" type="text" required placeholder="Ex: Taylor Swift" style={{ padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid var(--glass-border)', background: 'rgba(0,0,0,0.3)', color: 'var(--text-primary)', outline: 'none' }} />
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                      <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Link do YouTube (Opcional)</label>
+                      <input name="url" type="text" placeholder="Ex: https://www.youtube.com/watch?..." style={{ padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid var(--glass-border)', background: 'rgba(0,0,0,0.3)', color: 'var(--text-primary)', outline: 'none' }} />
+                    </div>
+
+                    <button type="submit" className="btn" style={{ width: '100%', marginTop: '0.5rem', padding: '0.75rem' }}>
+                      Adicionar na Fila
+                    </button>
+                  </form>
+                </div>
+
+                {/* Queue Control List */}
+                <div className="glass-panel" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  <h3>Músicas na Fila ({songs.length})</h3>
+                  {songs.length === 0 ? (
+                    <div style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '2rem' }}>
+                      Nenhuma música na fila. Adicione acima ou sugira na aba Buscar Músicas.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '400px', overflowY: 'auto' }}>
+                      {songs.map((song, index) => (
+                        <div key={song.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.75rem', borderRadius: '8px', borderBottom: '1px solid rgba(255,255,255,0.05)', background: 'rgba(255,255,255,0.02)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flex: 1, overflow: 'hidden' }}>
+                            <img src={song.cover} alt="cover" style={{ width: '40px', height: '40px', borderRadius: '4px', objectFit: 'cover' }} />
+                            <div style={{ overflow: 'hidden' }}>
+                              <div style={{ fontWeight: '600', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{song.title}</div>
+                              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{song.artist} • {song.votes} votos</div>
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                            <button 
+                              onClick={() => playSong(song)} 
+                              className="btn" 
+                              style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}
+                            >
+                              Tocar
+                            </button>
+                            <button 
+                              onClick={() => {
+                                setSongs(songs.map(s => s.id === song.id ? { ...s, votes: 0, votedBy: [] } : s));
+                              }} 
+                              className="btn btn-secondary" 
+                              style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}
+                            >
+                              Zerar Votos
+                            </button>
+                            
+                            <button 
+                              disabled={index === 0}
+                              onClick={() => {
+                                const newQueue = [...songs];
+                                const temp = newQueue[index];
+                                newQueue[index] = newQueue[index - 1];
+                                newQueue[index - 1] = temp;
+                                setSongs(newQueue);
+                              }} 
+                              className="btn btn-secondary" 
+                              style={{ padding: '0.4rem 0.6rem', fontSize: '0.8rem', opacity: index === 0 ? 0.3 : 1 }}
+                              title="Subir na Fila"
+                            >
+                              ↑
+                            </button>
+
+                            <button 
+                              disabled={index === songs.length - 1}
+                              onClick={() => {
+                                const newQueue = [...songs];
+                                const temp = newQueue[index];
+                                newQueue[index] = newQueue[index + 1];
+                                newQueue[index + 1] = temp;
+                                setSongs(newQueue);
+                              }} 
+                              className="btn btn-secondary" 
+                              style={{ padding: '0.4rem 0.6rem', fontSize: '0.8rem', opacity: index === songs.length - 1 ? 0.3 : 1 }}
+                              title="Descer na Fila"
+                            >
+                              ↓
+                            </button>
+
+                            <button 
+                              onClick={() => {
+                                setSongs(songs.filter(s => s.id !== song.id));
+                              }} 
+                              className="btn btn-secondary" 
+                              style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', color: '#ef4444', borderColor: 'rgba(239,68,68,0.2)' }}
+                            >
+                              Remover
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+              </div>
+            </div>
+          )}
+
         </section>
 
         {/* Player Bar */}
@@ -1245,6 +1526,52 @@ function App() {
           </div>
         </div>
       )}
+
+      {/* YouTube Mini Player */}
+      {currentSong?.youtube_url && isPlaying && (
+        <div className="glass-panel animate-fade-in" style={{
+          position: 'fixed',
+          bottom: '105px',
+          right: '20px',
+          width: '320px',
+          height: '180px',
+          borderRadius: '12px',
+          overflow: 'hidden',
+          zIndex: 100,
+          border: '1px solid var(--primary-color)',
+          boxShadow: '0 10px 25px rgba(0,0,0,0.5)'
+        }}>
+          <iframe
+            width="100%"
+            height="100%"
+            src={`https://www.youtube.com/embed/${getYouTubeId(currentSong.youtube_url)}?autoplay=1&enablejsapi=1&controls=1`}
+            title={currentSong.title}
+            frameBorder="0"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowFullScreen
+          ></iframe>
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="mobile-nav glass-panel">
+        <a onClick={() => setCurrentView('home')} className={`mobile-nav-link ${currentView === 'home' ? 'active' : ''}`}>
+          <Home size={20} />
+          <span>Home</span>
+        </a>
+        <a onClick={() => setCurrentView('search')} className={`mobile-nav-link ${currentView === 'search' ? 'active' : ''}`}>
+          <Search size={20} />
+          <span>Buscar</span>
+        </a>
+        <a onClick={() => { setSelectedPlaylist(null); setCurrentView('library'); }} className={`mobile-nav-link ${currentView === 'library' ? 'active' : ''}`}>
+          <Library size={20} />
+          <span>Biblioteca</span>
+        </a>
+        <a onClick={() => setCurrentView('admin')} className={`mobile-nav-link ${currentView === 'admin' ? 'active' : ''}`}>
+          <Settings size={20} />
+          <span>Admin</span>
+        </a>
+      </nav>
     </div>
   );
 }
